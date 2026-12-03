@@ -1,0 +1,13 @@
+name: garnet-ui-raster
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Raster canvas widget for Garnet UI - zoom, pan, pixel grid, dirty-tile texture streaming, brush cursor, marching ants and pointer tools over garnet-raster documents
+
+dependencies:
+  garnet-raster:
+    github: garnet-engine/raster
+    branch: main
+  garnet-ui:
+    github: garnet-engine/ui
+    branch: main

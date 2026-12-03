@@ -1,0 +1,17 @@
+Globs:
+  - "src/**/*.cr"
+  - "spec/**/*.cr"
+
+Excluded:
+  - lib/**
+
+Version: "1.7.0"
+
+# Tile and pixel coordinates read best as tx, ty, px, py.
+Naming/BlockParameterName:
+  Enabled: false
+
+# Specs assert on values they just created.
+Lint/NotNil:
+  Excluded:
+    - spec/**
