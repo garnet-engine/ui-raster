@@ -55,7 +55,7 @@ headlessly. `Canvas` feeds it from UI pointer events.
 | `RectSelect`, `EllipseSelect`, `Lasso` | Preview while dragging (`drag_rect`, `lasso`), then `select` with `selection_mode`. |
 | `MagicWand` | `select` with `shape: "wand"` on the active layer (or the composite). |
 | `Eyedropper` | Picks the composite color into `color`. |
-| `Pan` | Drags the view. `Canvas#pan_override` pans with any tool, for a held space key. |
+| `Pan` | Drags the view. Holding Space while the canvas has focus pans with any tool (the canvas reads it as a `UI::KeyInputHandler`, leaving other keys to the application). |
 
 Committed operations queue up for `Controller#take_operations`, for hosts
 that mirror them into an asset document or the CLI log. Document errors (a

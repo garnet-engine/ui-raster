@@ -66,11 +66,18 @@ describe UIR::Canvas do
 
     canvas.controller.tool = UIR::Tool::Brush
     canvas.controller.layer = "ink"
-    canvas.pan_override = true
+    driver.router.focus_entity(canvas.entity).should be_true
+    driver.router.key(Garnet::UI::KeyStroke.new(:space, :press)).should be_true
+    canvas.space_held?.should be_true
     driver.router.down
     driver.router.move(150_f32, 90_f32)
     driver.router.up
     document.pixel_layer("ink").image.tile_count.should eq(0)
+    driver.router.key(Garnet::UI::KeyStroke.new(:space, :release))
+    canvas.space_held?.should be_false
+    # Other keys are left to the application.
+    driver.press(:b).should be_false
+    driver.router.editing_text?.should be_false
   ensure
     driver.try &.close
   end

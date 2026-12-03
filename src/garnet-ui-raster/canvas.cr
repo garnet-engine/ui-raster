@@ -16,9 +16,12 @@ module Garnet::UIRaster
   #
   # Drawing is pull-based: each layout re-checks the document's tile
   # revisions and uploads only stale chunks (see `TileCache`). Wheel zooms
-  # around the pointer; the `Pan` tool, or `#pan_override` while the host
-  # holds a key such as space, drags the view.
+  # around the pointer; the `Pan` tool, or dragging while Space is held,
+  # drags the view. The canvas takes focus on press and reads Space as a
+  # `UI::KeyInputHandler`; other keys reach the application.
   class Canvas
+    include Garnet::UI::KeyInputHandler
+
     alias U = Garnet::UI
     alias L = Garnet::Layout
     alias G = Garnet::Graphics
@@ -32,8 +35,8 @@ module Garnet::UIRaster
     property pen : PenSample = PenSample.new
     property? show_grid : Bool = true
     property? show_checkerboard : Bool = true
-    # Drag pans whatever the tool (the host sets it while space is held).
-    property? pan_override : Bool = false
+    # Whether Space is held while the canvas has focus: drags pan whatever the tool.
+    getter? space_held : Bool = false
     property background : Garnet::Color = Garnet::Color.new(0.16, 0.17, 0.19)
     property checker_light : Garnet::Color = Garnet::Color.new(0.8, 0.8, 0.8)
     property checker_dark : Garnet::Color = Garnet::Color.new(0.6, 0.6, 0.6)
@@ -66,6 +69,7 @@ module Garnet::UIRaster
         layout: L::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32),
         clip: true, rounded_clip: false))
       @entity << U::Interactive.new
+      @entity << U::KeyInputHost.new(self)
       @entity << U::CursorHint.new(U::CursorShape::Crosshair, U::CursorShape::Crosshair)
       @entity << U::Semantics.new(U::Role::Image, "Raster canvas", test_id: test_id)
       @entity << U::WheelHandler.new { |x, y, _dx, dy| wheel(x, y, dy) }
@@ -78,6 +82,14 @@ module Garnet::UIRaster
       seconds = delta.total_seconds
       @time += seconds * 1000.0
       @ants_phase = (@ants_phase + seconds * ants_speed) % 1_000_000.0
+    end
+
+    # Space pans while held; the canvas claims it (without a command
+    # modifier) and leaves every other key to the application.
+    def handle_key(stroke : U::KeyStroke) : Bool
+      return false if !stroke.key.space? || stroke.primary?
+      @space_held = stroke.down?
+      true
     end
 
     # Fits the whole image in the view on the next paint.
@@ -97,7 +109,7 @@ module Garnet::UIRaster
         position = event.local_position || next
         @origin = {event.x.to_f - position[0], event.y.to_f - position[1]}
         @pressing = true
-        if pan_override? || controller.tool.pan?
+        if space_held? || controller.tool.pan?
           @panning = {position[0].to_f, position[1].to_f}
         else
           x, y = viewport.to_image(position[0].to_f, position[1].to_f)
@@ -136,6 +148,8 @@ module Garnet::UIRaster
         controller.cancel
       end
       state.on(:hover_leave) { |_event| @hover = nil }
+      # A release that happens after focus moved never arrives.
+      state.on(:blur) { |_event| @space_held = false }
     end
 
     private def wheel(x : Float32, y : Float32, delta_y : Float32) : Tuple(Float32, Float32)
