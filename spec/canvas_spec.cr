@@ -13,35 +13,45 @@ describe UIR::Canvas do
     canvas, driver = mount(document)
     canvas.viewport.zoom.should eq(168.0 / 64)
     canvas.image_rect.should eq({16.0, 16.0, 168.0, 168.0})
-    canvas.tiles.chunk_count.should eq(1)
+    canvas.tiles.texture.width.should eq(64)
+    canvas.tiles.stale?(0, 0).should be_false
     driver.frame.drawing.size.should be > 0
     driver.frame.accessibility.count { |node| node.test_id == "raster-canvas" }.should eq(1)
   ensure
     driver.try &.close
   end
 
-  it "turns a pointer drag into a stroke at image coordinates, with pen pressure" do
+  it "turns a pointer drag into a stroke at image coordinates, with each event's pen pressure and tilt" do
     document = document_with_layer
     canvas, driver = mount(document)
     canvas.controller.layer = "ink"
     canvas.controller.color = R::PaintColor.new(red)
-    canvas.pen = UIR::PenSample.new(0.25)
     zoom = canvas.viewport.zoom
-    driver.router.move(16_f32 + 10 * zoom, 16_f32 + 10 * zoom)
-    driver.router.down
+    pen = Garnet::Input::PointerInfo.pen(0.25, 45, -90)
+    driver.router.move(16_f32 + 10 * zoom, 16_f32 + 10 * zoom, pen)
+    driver.router.down(pen)
     canvas.tick(16.milliseconds)
-    driver.router.move(16_f32 + 40 * zoom, 16_f32 + 10 * zoom)
-    driver.router.up
+    driver.router.move(16_f32 + 40 * zoom, 16_f32 + 10 * zoom, pen.copy_with(pressure: 0.75_f32))
+    driver.router.up(pen.copy_with(pressure: 0_f32))
     driver.refresh
     image = document.pixel_layer("ink").image
     image[10, 10].should eq(red)
     image[25, 10].should eq(red)
     image[10, 30].a.should eq(0_f32)
     stroke = canvas.controller.take_operations.first.as(R::Stroke)
-    stroke.points.first.pressure.should eq(0.25)
+    first = stroke.points.first
+    {first.pressure, first.tilt_x, first.tilt_y}.should eq({0.25, 0.5, -1.0})
+    stroke.points[1].pressure.should eq(0.75)
     stroke.points.last.time.should eq(16.0)
     canvas.tiles.composited.should eq(1)
     canvas.tiles.uploaded.should eq(1)
+
+    # A mouse paints at full pressure, whatever pressure its events carry.
+    driver.router.move(16_f32 + 10 * zoom, 16_f32 + 30 * zoom, Garnet::Input::PointerInfo::MOUSE)
+    driver.router.down
+    driver.router.up
+    canvas.controller.take_operations.first.as(R::Stroke).points.all? { |point| point.pressure == 1.0 }.should be_true
+    UIR::Canvas.pen_sample(Garnet::Input::PointerInfo::TOUCH).should eq(UIR::PenSample.new(1.0))
   ensure
     driver.try &.close
   end
@@ -89,6 +99,18 @@ describe UIR::Canvas do
     driver.router.move(100_f32, 100_f32)
     canvas.hover.should_not be_nil
     canvas.cursor_overlay.size.should be > 8
+    # Hovering shows the full-pressure footprint; pressing, the live one.
+    brush = R::Brush.new(size: 40.0)
+    brush.size_pressure = R::Curve.linear
+    canvas.controller.brush = brush
+    canvas.controller.layer = "ink"
+    pen = Garnet::Input::PointerInfo.pen(0.25)
+    driver.router.move(100_f32, 100_f32, pen.copy_with(pressure: 0_f32))
+    hovering = canvas.cursor_overlay.max_of(&.x0) - canvas.cursor_overlay.min_of(&.x0)
+    driver.router.down(pen)
+    pressing = canvas.cursor_overlay.max_of(&.x0) - canvas.cursor_overlay.min_of(&.x0)
+    pressing.should be_close(hovering * 0.25, hovering * 0.05)
+    driver.router.up(pen.copy_with(pressure: 0_f32))
     driver.router.move(300_f32, 300_f32) # outside: hover leaves
     canvas.controller.tool = UIR::Tool::RectSelect
     canvas.cursor_overlay.should be_empty

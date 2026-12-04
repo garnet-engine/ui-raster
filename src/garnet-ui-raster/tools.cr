@@ -13,8 +13,9 @@ module Garnet::UIRaster
     Pan
   end
 
-  # One pen sample from the host. Hosts without pen input leave the
-  # defaults: full pressure, no tilt.
+  # One pen sample: pressure 0..1 and tilt normalized to -1..1 (degrees / 90,
+  # see `Canvas.pen_sample`). The defaults, full pressure and no tilt, are
+  # what a mouse paints with.
   record PenSample, pressure : Float64 = 1.0, tilt_x : Float64 = 0.0, tilt_y : Float64 = 0.0
 
   # Turns pointer input in image coordinates into raster operations on a
