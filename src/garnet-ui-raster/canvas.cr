@@ -10,12 +10,16 @@ module Garnet::UIRaster
   # canvas.controller.layer = "ink"
   # panel << canvas.entity
   # # each frame, before layout:
-  # canvas.pen = UIRaster::PenSample.new(pressure: host_pressure) # optional
   # canvas.tick(frame_time)
   # ```
   #
+  # Pen pressure and tilt come with each pointer event (`UI::Event#pointer`):
+  # pens and touches paint with their reported pressure, a mouse at full
+  # pressure. Tilt is normalized from degrees to -1..1.
+  #
   # Drawing is pull-based: each layout re-checks the document's tile
-  # revisions and uploads only stale chunks (see `TileCache`). Wheel zooms
+  # revisions and uploads only stale tiles of the one document texture
+  # (see `TileCache`). Wheel zooms
   # around the pointer; the `Pan` tool, or dragging while Space is held,
   # drags the view. The canvas takes focus on press and reads Space as a
   # `UI::KeyInputHandler`; other keys reach the application.
@@ -31,8 +35,8 @@ module Garnet::UIRaster
     getter controller : Controller
     getter viewport : Viewport
     getter tiles : TileCache
-    # The pen state the host last reported; pressure defaults to 1.
-    property pen : PenSample = PenSample.new
+    # The pen state of the latest pointer event over the canvas.
+    getter pen : PenSample = PenSample.new
     property? show_grid : Bool = true
     property? show_checkerboard : Bool = true
     # Whether Space is held while the canvas has focus: drags pan whatever the tool.
@@ -60,11 +64,13 @@ module Garnet::UIRaster
     @checker : G::Texture? = nil
     @checker_size = {0, 0}
 
+    # Raises `ArgumentError` for a document larger than
+    # `TileCache::MAX_SIZE` on a side.
     def initialize(@document : Raster::Document, @controller : Controller = Controller.new(document), *,
-                   chunk_tiles : Int32 = 4, test_id : String = "raster-canvas")
+                   test_id : String = "raster-canvas")
       raise ArgumentError.new("The controller edits another document") unless @controller.document.same?(document)
       @viewport = Viewport.new
-      @tiles = TileCache.new(document, chunk_tiles)
+      @tiles = TileCache.new(document)
       @entity = U::Widgets.panel(U::Style.new(
         layout: L::Style.new(grow: 1_f32, min_width: 0_f32, min_height: 0_f32, basis: 0_f32),
         clip: true, rounded_clip: false))
@@ -103,9 +109,17 @@ module Garnet::UIRaster
       {x, y, document.width * viewport.zoom, document.height * viewport.zoom}
     end
 
+    # The pen sample of a pointer event: a pen's or touch's pressure (a
+    # mouse paints at full pressure) and its tilt in degrees / 90.
+    def self.pen_sample(pointer : Garnet::Input::PointerInfo) : PenSample
+      pressure = pointer.type.mouse? ? 1.0 : pointer.pressure.to_f
+      PenSample.new(pressure, pointer.tilt_x / 90.0, pointer.tilt_y / 90.0)
+    end
+
     private def wire_events : Nil
       state = @entity[U::Interactive].state
       state.on(:pointer_down) do |event|
+        @pen = Canvas.pen_sample(event.pointer)
         position = event.local_position || next
         @origin = {event.x.to_f - position[0], event.y.to_f - position[1]}
         @pressing = true
@@ -118,6 +132,7 @@ module Garnet::UIRaster
         end
       end
       state.on(:pointer_move) do |event|
+        @pen = Canvas.pen_sample(event.pointer)
         position = event.local_position || next
         lx, ly = position[0].to_f, position[1].to_f
         x, y = viewport.to_image(lx, ly)
@@ -132,6 +147,7 @@ module Garnet::UIRaster
       end
       state.on(:pointer_up) do |event|
         next unless @pressing
+        @pen = Canvas.pen_sample(event.pointer)
         @pressing = false
         if @panning
           @panning = nil
@@ -171,13 +187,16 @@ module Garnet::UIRaster
       ix, iy, iw, ih = image_rect
       draw_checkerboard(canvas, ix, iy, iw, ih) if show_checkerboard?
       sampler = G::Sampler.new(viewport.nearest? ? G::Filter::Nearest : G::Filter::Linear)
-      tiles.each_chunk do |chunk|
-        next if chunk.rect.intersect(visible).empty?
-        cx, cy = viewport.to_view(chunk.rect.x.to_f, chunk.rect.y.to_f)
+      # Only the visible part of the document texture, so huge documents
+      # zoomed in keep small view coordinates.
+      shown = visible.intersect(document.bounds)
+      unless shown.empty?
+        region = G::TextureRegion.new(tiles.texture.texture, shown.x, shown.y, shown.width, shown.height)
+        sx, sy = viewport.to_view(shown.x.to_f, shown.y.to_f)
         canvas.save do
-          canvas.translate(cx, cy)
-          canvas.scale(chunk.rect.width * viewport.zoom, chunk.rect.height * viewport.zoom)
-          canvas.draw_mesh(G::Drawing::QUAD, G::Material.new(chunk.texture.region, sampler))
+          canvas.translate(sx, sy)
+          canvas.scale(shown.width * viewport.zoom, shown.height * viewport.zoom)
+          canvas.draw_mesh(G::Drawing::QUAD, G::Material.new(region, sampler))
         end
       end
       if show_grid?
@@ -213,11 +232,14 @@ module Garnet::UIRaster
       segments
     end
 
-    # The brush outline under the pointer, light around dark.
+    # The brush outline under the pointer, light around dark: the footprint
+    # at the live pen pressure while pressing, at full pressure (the
+    # largest dab) while hovering.
     def cursor_overlay : Array(Overlay::Segment)
       position = hover || return [] of Overlay::Segment
       brush = controller.active_brush || return [] of Overlay::Segment
-      points = Overlay.brush_outline(brush, position[0], position[1], viewport, pen.pressure)
+      pressure = @pressing && !@panning ? pen.pressure : 1.0
+      points = Overlay.brush_outline(brush, position[0], position[1], viewport, pressure)
       segments = [] of Overlay::Segment
       points.each_with_index do |point, index|
         following = points[(index + 1) % points.size]
